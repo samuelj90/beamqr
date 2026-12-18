@@ -1,4 +1,4 @@
-# offline-data-transfer
+# beamqr
 
 Generic TypeScript/Node.js library for **lossless optical data transfer** over animated or sequential **QR code streams**, powered by rateless **Luby Transform (LT) fountain codes** and SHA-256 envelope verification.
 
@@ -9,7 +9,7 @@ Generic TypeScript/Node.js library for **lossless optical data transfer** over a
 ## Installation
 
 ```bash
-pnpm add offline-data-transfer
+pnpm add beamqr
 ```
 
 ## Quick Start
@@ -17,7 +17,7 @@ pnpm add offline-data-transfer
 ### 1. Generate a QR Stream & Decode It
 
 ```ts
-import { generateQrStream, decodeQrStream } from 'offline-data-transfer';
+import { generateQrStream, decodeQrStream } from 'beamqr';
 
 const payload = {
   batchId: 'vouchers-2026-12',
@@ -47,7 +47,7 @@ console.log(result.data.batchId); // "vouchers-2026-12"
 ### 2. Stateful Frame-by-Frame Decoding (Camera / Canvas)
 
 ```ts
-import { QrStreamDecoder } from 'offline-data-transfer';
+import { QrStreamDecoder } from 'beamqr';
 
 const decoder = new QrStreamDecoder();
 

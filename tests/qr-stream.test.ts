@@ -13,7 +13,7 @@ import {
   verifyEnvelope,
 } from '../src/index.js';
 
-describe('offline-data-transfer', () => {
+describe('beamqr', () => {
   it('wraps, verifies, and unwraps JSON, string, and binary envelopes', () => {
     const jsonEnv = createEnvelope({ hello: 'world', count: 42 });
     expect(verifyEnvelope(jsonEnv)).toBe(true);

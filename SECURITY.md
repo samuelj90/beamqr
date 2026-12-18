@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `offline-data-transfer`, please report it responsibly by emailing `samuelj90@gmail.com` rather than opening a public issue.
+If you discover a security vulnerability in `beamqr`, please report it responsibly by emailing `samuelj90@gmail.com` rather than opening a public issue.
 
 Include:
 - A description of the vulnerability and potential impact.

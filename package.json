@@ -1,12 +1,12 @@
 {
-  "name": "offline-data-transfer",
+  "name": "beamqr",
   "version": "0.1.0",
   "description": "Generic optical QR stream library for lossless data transfer using Luby Transform (LT) fountain codes",
   "license": "MIT",
   "author": "Samuel J Mathew <samuelj90@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/samuelj90/offline-data-transfer.git"
+    "url": "https://github.com/samuelj90/beamqr.git"
   },
   "type": "module",
   "main": "./dist/index.js",
