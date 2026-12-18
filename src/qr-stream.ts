@@ -11,7 +11,7 @@ import {
   FountainDecoder,
   type FountainEncodeOptions,
   type FountainProgress,
-  generateFountainFrames,
+  generateFountainFramesAsync,
 } from './fountain.js';
 
 export type QrOutputFormat = 'png' | 'svg' | 'dataUrl';
@@ -49,7 +49,7 @@ export interface QrStreamFrame<F extends QrOutputFormat = 'png'> {
 
 /**
  * Generate an async stream of QR code images encoding the input data
- * via rateless LT fountain codes.
+ * via rateless LT fountain codes (with automatic gzip compression).
  */
 export async function* generateQrStream<F extends QrOutputFormat = 'png'>(
   data: unknown,
@@ -62,10 +62,11 @@ export async function* generateQrStream<F extends QrOutputFormat = 'png'>(
     margin: options.qr?.margin ?? 2,
   };
 
-  for (const item of generateFountainFrames(data, {
+  for await (const item of generateFountainFramesAsync(data, {
     blockSize: options.blockSize,
     redundancy: options.redundancy,
     contentType: options.contentType,
+    compress: options.compress,
     infinite: options.infinite,
   })) {
     let image: Uint8Array | string;
@@ -138,7 +139,7 @@ export interface QrDecodeStepResult {
 
 /**
  * Stateful QR image stream decoder. Feed PNG bytes or raw RGBA camera frames
- * until `complete` is true, then read `getData()` or `getEnvelope()`.
+ * until `complete` is true, then call `await finalize()` and read `getData()`.
  */
 export class QrStreamDecoder {
   private readonly fountain = new FountainDecoder();
@@ -158,6 +159,10 @@ export class QrStreamDecoder {
 
   pushFrame(frame: string): FountainProgress {
     return this.fountain.push(frame);
+  }
+
+  async finalize(): Promise<TransferEnvelope | null> {
+    return this.fountain.finalize();
   }
 
   getProgress(): FountainProgress {
@@ -185,8 +190,8 @@ export interface DecodedTransferResult<T = unknown> {
 
 /**
  * Consume an async or sync stream of QR images (PNG bytes or raw RGBA frames),
- * stop as soon as all fountain blocks are solved and verified, and return the
- * regenerated data.
+ * stop as soon as all fountain blocks are solved, decompress & verify SHA-256,
+ * and return the regenerated data.
  */
 export async function decodeQrStream<T = unknown>(
   imageStream: AsyncIterable<QrImageInput> | Iterable<QrImageInput>,
@@ -199,7 +204,7 @@ export async function decodeQrStream<T = unknown>(
     options.onProgress?.(step.progress);
 
     if (step.complete) {
-      const envelope = decoder.getEnvelope();
+      const envelope = await decoder.finalize();
       const data = decoder.getData<T>();
       if (envelope && data !== null) {
         return {
@@ -208,6 +213,7 @@ export async function decodeQrStream<T = unknown>(
           progress: step.progress,
         };
       }
+      throw new Error('Decoded QR stream failed integrity verification');
     }
   }
 

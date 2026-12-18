@@ -1,4 +1,13 @@
 import {
+  fromBase64Url,
+  gzipCompress,
+  gzipDecompress,
+  isGzipBytes,
+  toBase64Url,
+  utf8Decode,
+  utf8Encode,
+} from './codec.js';
+import {
   createEnvelope,
   type CreateEnvelopeOptions,
   type TransferEnvelope,
@@ -6,11 +15,15 @@ import {
   verifyEnvelope,
 } from './envelope.js';
 
+export type CompressionMode = 'auto' | 'gzip' | 'none';
+
 export interface FountainEncodeOptions extends CreateEnvelopeOptions {
   /** Bytes per source block (default: 600). */
   blockSize?: number;
   /** Redundancy multiplier for finite encoding (default: 1.5). */
   redundancy?: number;
+  /** Compression mode for async generators (default: 'auto'). */
+  compress?: CompressionMode;
 }
 
 export interface FountainFrame {
@@ -29,10 +42,12 @@ export interface FountainProgress {
 }
 
 function prng(seed: number): () => number {
-  let s = seed >>> 0;
+  let s = (seed + 0x9e3779b9) >>> 0;
   return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 0x100000000;
+    s = (s + 0x9e3779b9) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 0x100000000;
   };
 }
 
@@ -49,29 +64,29 @@ export function pickIndices(total: number, seed: number): number[] {
 }
 
 function splitBlocks(
-  raw: Buffer,
+  raw: Uint8Array,
   blockSize: number
-): { blocks: Buffer[]; total: number; byteLength: number } {
+): { blocks: Uint8Array[]; total: number; byteLength: number } {
   const total = Math.max(1, Math.ceil(raw.length / blockSize));
-  const blocks: Buffer[] = [];
+  const blocks: Uint8Array[] = [];
   for (let i = 0; i < total; i++) {
     const slice = raw.subarray(i * blockSize, (i + 1) * blockSize);
-    const padded = Buffer.alloc(blockSize);
-    slice.copy(padded);
+    const padded = new Uint8Array(blockSize);
+    padded.set(slice);
     blocks.push(padded);
   }
   return { blocks, total, byteLength: raw.length };
 }
 
 function buildDropletFrame(
-  blocks: Buffer[],
+  blocks: Uint8Array[],
   total: number,
   byteLength: number,
   blockSize: number,
   seed: number
 ): string {
   const indices = pickIndices(total, seed);
-  const xorBuf = Buffer.alloc(blockSize);
+  const xorBuf = new Uint8Array(blockSize);
   for (const idx of indices) {
     const block = blocks[idx];
     if (!block) continue;
@@ -79,29 +94,23 @@ function buildDropletFrame(
       xorBuf[b] = (xorBuf[b] ?? 0) ^ (block[b] ?? 0);
     }
   }
-  return `LT1:${total}:${seed}:${byteLength}:${xorBuf.toString('base64url')}`;
+  return `LT1:${total}:${seed}:${byteLength}:${toBase64Url(xorBuf)}`;
 }
 
-/**
- * Infinite/streaming Luby Transform (LT) fountain frame generator.
- * Yields `LT1:<totalBlocks>:<seed>:<byteLength>:<base64url>` frames.
- */
-export function* generateFountainFrames(
-  data: unknown,
-  options: FountainEncodeOptions & { infinite?: boolean } = {}
+function* emitFromBytes(
+  raw: Uint8Array,
+  blockSize: number,
+  redundancy: number,
+  infinite: boolean
 ): Generator<FountainFrame> {
-  const blockSize = options.blockSize ?? 600;
-  const redundancy = options.redundancy ?? 1.5;
-  const infinite = options.infinite ?? false;
-
   if (blockSize <= 0) {
     throw new Error('blockSize must be a positive integer');
   }
 
-  const envelope = createEnvelope(data, { contentType: options.contentType });
-  const raw = Buffer.from(JSON.stringify(envelope), 'utf8');
   const { blocks, total, byteLength } = splitBlocks(raw, blockSize);
-  const limit = infinite ? Number.POSITIVE_INFINITY : Math.ceil(total * redundancy);
+  const limit = infinite
+    ? Number.POSITIVE_INFINITY
+    : Math.ceil(total * redundancy);
 
   for (let i = 0; i < limit; i++) {
     const seed = i + 1;
@@ -112,6 +121,50 @@ export function* generateFountainFrames(
       frame: buildDropletFrame(blocks, total, byteLength, blockSize, seed),
     };
   }
+}
+
+/**
+ * Synchronous LT fountain frame generator (uncompressed).
+ */
+export function* generateFountainFrames(
+  data: unknown,
+  options: FountainEncodeOptions & { infinite?: boolean } = {}
+): Generator<FountainFrame> {
+  const envelope = createEnvelope(data, { contentType: options.contentType });
+  const raw = utf8Encode(JSON.stringify(envelope));
+  yield* emitFromBytes(
+    raw,
+    options.blockSize ?? 600,
+    options.redundancy ?? 1.5,
+    options.infinite ?? false
+  );
+}
+
+/**
+ * Async LT fountain frame generator with automatic gzip compression.
+ */
+export async function* generateFountainFramesAsync(
+  data: unknown,
+  options: FountainEncodeOptions & { infinite?: boolean } = {}
+): AsyncGenerator<FountainFrame> {
+  const envelope = createEnvelope(data, { contentType: options.contentType });
+  const uncompressed = utf8Encode(JSON.stringify(envelope));
+  const mode = options.compress ?? 'auto';
+
+  let raw = uncompressed;
+  if (mode === 'gzip' || (mode === 'auto' && uncompressed.length > 256)) {
+    const compressed = await gzipCompress(uncompressed);
+    if (mode === 'gzip' || compressed.length < uncompressed.length) {
+      raw = compressed;
+    }
+  }
+
+  yield* emitFromBytes(
+    raw,
+    options.blockSize ?? 600,
+    options.redundancy ?? 1.5,
+    options.infinite ?? false
+  );
 }
 
 /**
@@ -126,12 +179,18 @@ export function encodeFountain(
 
 interface Equation {
   indices: Set<number>;
-  data: Buffer;
+  data: Uint8Array;
+}
+
+function xorInto(target: Uint8Array, source: Uint8Array): void {
+  for (let i = 0; i < target.length; i++) {
+    target[i] = (target[i] ?? 0) ^ (source[i] ?? 0);
+  }
 }
 
 /**
- * Stateful peeling decoder for Luby Transform (LT) fountain-coded frames.
- * Supports out-of-order, duplicate, and dropped frames.
+ * Stateful LT fountain decoder using peeling propagation with a GF(2)
+ * Gaussian elimination fallback when peeling stalls on degree >= 2 cycles.
  */
 export class FountainDecoder {
   private totalBlocks = 0;
@@ -139,11 +198,12 @@ export class FountainDecoder {
   private receivedFrames = 0;
   private readonly seenSeeds = new Set<number>();
   private readonly equations: Equation[] = [];
-  private readonly solved = new Map<number, Buffer>();
+  private readonly solved = new Map<number, Uint8Array>();
+  private rawAssembled: Uint8Array | null = null;
   private envelope: TransferEnvelope | null = null;
 
   push(frame: string): FountainProgress {
-    if (this.envelope) {
+    if (this.rawAssembled) {
       return this.getProgress();
     }
 
@@ -182,13 +242,25 @@ export class FountainDecoder {
     this.seenSeeds.add(seed);
     this.receivedFrames += 1;
 
-    const data = Buffer.from(encoded, 'base64url');
+    const data = fromBase64Url(encoded);
     this.equations.push({
       indices: new Set(pickIndices(total, seed)),
       data,
     });
 
     this.peel();
+
+    if (
+      this.solved.size < this.totalBlocks &&
+      this.equations.length >= this.totalBlocks
+    ) {
+      this.solveGaussianGF2();
+    }
+
+    if (this.totalBlocks > 0 && this.solved.size === this.totalBlocks) {
+      this.assembleRaw();
+    }
+
     return this.getProgress();
   }
 
@@ -200,44 +272,139 @@ export class FountainDecoder {
         for (const idx of Array.from(eq.indices)) {
           const known = this.solved.get(idx);
           if (known) {
-            for (let b = 0; b < eq.data.length; b++) {
-              eq.data[b] = (eq.data[b] ?? 0) ^ (known[b] ?? 0);
-            }
+            xorInto(eq.data, known);
             eq.indices.delete(idx);
           }
         }
         if (eq.indices.size === 1) {
           const onlyIdx = eq.indices.values().next().value;
           if (onlyIdx !== undefined) {
-            this.solved.set(onlyIdx, Buffer.from(eq.data));
+            this.solved.set(onlyIdx, new Uint8Array(eq.data));
             eq.indices.delete(onlyIdx);
             progress = true;
           }
         }
       }
     }
+  }
 
-    if (this.totalBlocks > 0 && this.solved.size === this.totalBlocks) {
-      const ordered: Buffer[] = [];
-      for (let i = 0; i < this.totalBlocks; i++) {
-        const block = this.solved.get(i);
-        if (!block) return;
-        ordered.push(block);
+  private solveGaussianGF2(): void {
+    const active = this.equations.filter((eq) => eq.indices.size > 0);
+    if (active.length === 0) return;
+
+    const wordCount = Math.ceil(this.totalBlocks / 32);
+    const rows = active.map((eq) => {
+      const bits = new Uint32Array(wordCount);
+      for (const idx of eq.indices) {
+        const w = idx >>> 5;
+        bits[w] = (bits[w] ?? 0) | (1 << (idx & 31));
       }
-      const assembled = Buffer.concat(ordered).subarray(0, this.byteLength);
-      try {
-        const parsed = JSON.parse(assembled.toString('utf8')) as TransferEnvelope;
-        if (verifyEnvelope(parsed)) {
-          this.envelope = parsed;
+      return { bits, data: new Uint8Array(eq.data) };
+    });
+
+    const pivotRows = new Map<number, { bits: Uint32Array; data: Uint8Array }>();
+    let rowCursor = 0;
+
+    for (let col = 0; col < this.totalBlocks && rowCursor < rows.length; col++) {
+      const wordIdx = col >>> 5;
+      const mask = 1 << (col & 31);
+
+      let pivotIdx = -1;
+      for (let r = rowCursor; r < rows.length; r++) {
+        const row = rows[r];
+        if (row && ((row.bits[wordIdx] ?? 0) & mask) !== 0) {
+          pivotIdx = r;
+          break;
         }
-      } catch {
-        // Leave envelope null if assembled payload is corrupt
+      }
+      if (pivotIdx === -1) continue;
+
+      const tmp = rows[rowCursor];
+      const piv = rows[pivotIdx];
+      if (!tmp || !piv) continue;
+      rows[rowCursor] = piv;
+      rows[pivotIdx] = tmp;
+
+      // Eliminate both above and below to reach Reduced Row Echelon Form
+      for (let r = 0; r < rows.length; r++) {
+        if (r === rowCursor) continue;
+        const target = rows[r];
+        if (target && ((target.bits[wordIdx] ?? 0) & mask) !== 0) {
+          for (let w = 0; w < wordCount; w++) {
+            target.bits[w] = (target.bits[w] ?? 0) ^ (piv.bits[w] ?? 0);
+          }
+          xorInto(target.data, piv.data);
+        }
+      }
+
+      pivotRows.set(col, piv);
+      rowCursor += 1;
+    }
+
+    for (const [col, row] of pivotRows.entries()) {
+      let setBits = 0;
+      for (let w = 0; w < wordCount; w++) {
+        let v = row.bits[w] ?? 0;
+        while (v !== 0) {
+          v &= v - 1;
+          setBits += 1;
+        }
+      }
+      if (setBits === 1 && !this.solved.has(col)) {
+        this.solved.set(col, new Uint8Array(row.data));
       }
     }
   }
 
+  private assembleRaw(): void {
+    const firstBlock = this.solved.get(0);
+    if (!firstBlock) return;
+    const totalLen = this.totalBlocks * firstBlock.length;
+    const merged = new Uint8Array(totalLen);
+    for (let i = 0; i < this.totalBlocks; i++) {
+      const block = this.solved.get(i);
+      if (!block) return;
+      merged.set(block, i * block.length);
+    }
+    const raw = merged.subarray(0, this.byteLength);
+    this.rawAssembled = raw;
+
+    if (!isGzipBytes(raw)) {
+      this.parseAndVerifyEnvelope(raw);
+    }
+  }
+
+  private parseAndVerifyEnvelope(jsonBytes: Uint8Array): TransferEnvelope | null {
+    try {
+      const parsed = JSON.parse(utf8Decode(jsonBytes)) as TransferEnvelope;
+      if (verifyEnvelope(parsed)) {
+        this.envelope = parsed;
+        return parsed;
+      }
+    } catch {
+      // Invalid JSON or digest mismatch
+    }
+    return null;
+  }
+
+  /**
+   * Finalize decoding (decompressing gzip if needed) and verify the SHA-256 envelope.
+   */
+  async finalize(): Promise<TransferEnvelope | null> {
+    if (this.envelope) return this.envelope;
+    if (!this.rawAssembled) return null;
+
+    const bytes = isGzipBytes(this.rawAssembled)
+      ? await gzipDecompress(this.rawAssembled)
+      : this.rawAssembled;
+    return this.parseAndVerifyEnvelope(bytes);
+  }
+
   getProgress(): FountainProgress {
-    const complete = this.envelope !== null;
+    const complete =
+      this.totalBlocks > 0 &&
+      this.solved.size === this.totalBlocks &&
+      this.rawAssembled !== null;
     const progress =
       this.totalBlocks > 0 ? this.solved.size / this.totalBlocks : 0;
     return {
@@ -260,7 +427,7 @@ export class FountainDecoder {
 }
 
 /**
- * Decode an iterable of LT fountain-coded frames into a verified TransferEnvelope.
+ * Decode an iterable of uncompressed LT fountain-coded frames into a verified TransferEnvelope.
  */
 export function decodeFountain(
   frames: Iterable<string>

@@ -1,10 +1,14 @@
+import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
   createEnvelope,
   decodeQrImage,
   decodeQrStream,
+  FountainDecoder,
+  generateFountainFrames,
   generateQrStream,
+  pickIndices,
   unwrapEnvelope,
   verifyEnvelope,
 } from '../src/index.js';
@@ -15,10 +19,90 @@ describe('offline-data-transfer', () => {
     expect(verifyEnvelope(jsonEnv)).toBe(true);
     expect(unwrapEnvelope(jsonEnv)).toEqual({ hello: 'world', count: 42 });
 
+    const utf8Text = 'AED 1,250.00 — café & résumé 🚀';
+    const textEnv = createEnvelope(utf8Text);
+    const expectedSha = crypto
+      .createHash('sha256')
+      .update(utf8Text, 'utf8')
+      .digest('hex');
+    expect(textEnv.sha256).toBe(expectedSha);
+    expect(verifyEnvelope(textEnv)).toBe(true);
+
     const bytes = new Uint8Array([1, 2, 3, 254, 255]);
     const binEnv = createEnvelope(bytes);
     expect(verifyEnvelope(binEnv)).toBe(true);
     expect(unwrapEnvelope<Uint8Array>(binEnv)).toEqual(bytes);
+  });
+
+  it('compresses repetitive payloads with gzip to reduce QR frames', async () => {
+    const repetitive = {
+      records: Array.from({ length: 80 }, (_, i) => ({
+        category: 'Groceries',
+        currency: 'AED',
+        status: 'cleared',
+        index: i,
+      })),
+    };
+
+    const uncompressedFirst = generateFountainFrames(repetitive, {
+      blockSize: 300,
+    }).next();
+    const compressedFirst = await generateQrStream(repetitive, {
+      format: 'svg',
+      blockSize: 300,
+      compress: 'gzip',
+    }).next();
+
+    expect(uncompressedFirst.done).toBe(false);
+    expect(compressedFirst.done).toBe(false);
+    if (!uncompressedFirst.done && !compressedFirst.done) {
+      expect(compressedFirst.value.totalBlocks).toBeLessThan(
+        uncompressedFirst.value.totalBlocks
+      );
+    }
+
+    async function* compressedPngStream() {
+      for await (const frame of generateQrStream(repetitive, {
+        format: 'png',
+        blockSize: 300,
+        compress: 'gzip',
+        infinite: true,
+        qr: { width: 300 },
+      })) {
+        yield frame.image;
+      }
+    }
+
+    const result = await decodeQrStream<typeof repetitive>(
+      compressedPngStream()
+    );
+    expect(result.data).toEqual(repetitive);
+  });
+
+  it('solves via GF(2) Gaussian elimination when all received frames have degree >= 2', () => {
+    const payload = { msg: 'x'.repeat(1400) };
+    const degree2OrMoreFrames: string[] = [];
+    let totalBlocks = 0;
+
+    for (const item of generateFountainFrames(payload, {
+      blockSize: 350,
+      infinite: true,
+    })) {
+      totalBlocks = item.totalBlocks;
+      if (pickIndices(item.totalBlocks, item.seed).length >= 2) {
+        degree2OrMoreFrames.push(item.frame);
+        if (degree2OrMoreFrames.length >= totalBlocks * 3 + 10) break;
+      }
+    }
+
+    const decoder = new FountainDecoder();
+    for (const frame of degree2OrMoreFrames) {
+      const progress = decoder.push(frame);
+      if (progress.complete) break;
+    }
+
+    expect(decoder.getProgress().complete).toBe(true);
+    expect(decoder.getData<typeof payload>()).toEqual(payload);
   });
 
   it('generates a PNG QR stream and decodes it back to the original JSON payload', async () => {
@@ -45,7 +129,7 @@ describe('offline-data-transfer', () => {
     const result = await decodeQrStream<typeof payload>(imageStream());
     expect(result.data).toEqual(payload);
     expect(result.progress.complete).toBe(true);
-    expect(result.progress.totalBlocks).toBeGreaterThan(1);
+    expect(result.progress.totalBlocks).toBeGreaterThanOrEqual(1);
   });
 
   it('recovers binary data even when QR image frames are dropped', async () => {
@@ -63,7 +147,6 @@ describe('offline-data-transfer', () => {
         qr: { width: 320 },
       })) {
         i += 1;
-        // Drop every 3rd QR image frame to simulate camera frame loss
         if (i % 3 === 0) continue;
         yield frame.image;
       }
@@ -93,6 +176,7 @@ describe('offline-data-transfer', () => {
     const firstFrame = await generateQrStream(payload, {
       format: 'png',
       blockSize: 300,
+      compress: 'none',
     }).next();
 
     expect(firstFrame.done).toBe(false);

@@ -6,6 +6,7 @@ export {
   verifyEnvelope,
 } from './envelope.js';
 export {
+  type CompressionMode,
   decodeFountain,
   encodeFountain,
   FountainDecoder,
@@ -13,6 +14,7 @@ export {
   type FountainFrame,
   type FountainProgress,
   generateFountainFrames,
+  generateFountainFramesAsync,
   pickIndices,
 } from './fountain.js';
 export {

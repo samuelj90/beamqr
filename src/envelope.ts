@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { fromBase64Url, sha256Hex, toBase64Url } from './codec.js';
 
 export interface TransferEnvelope {
   version: 1;
@@ -11,10 +11,6 @@ export interface TransferEnvelope {
 
 export interface CreateEnvelopeOptions {
   contentType?: string;
-}
-
-function sha256Hex(input: string): string {
-  return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
 }
 
 /**
@@ -30,7 +26,7 @@ export function createEnvelope(
   let contentType: string;
 
   if (data instanceof Uint8Array) {
-    payload = Buffer.from(data).toString('base64url');
+    payload = toBase64Url(data);
     encoding = 'base64url';
     contentType = options.contentType ?? 'application/octet-stream';
   } else if (typeof data === 'string') {
@@ -76,7 +72,7 @@ export function unwrapEnvelope<T = unknown>(envelope: TransferEnvelope): T {
     throw new Error('Envelope integrity verification failed');
   }
   if (envelope.encoding === 'base64url') {
-    return new Uint8Array(Buffer.from(envelope.payload, 'base64url')) as T;
+    return fromBase64Url(envelope.payload) as T;
   }
   if (envelope.contentType.includes('application/json')) {
     return JSON.parse(envelope.payload) as T;
