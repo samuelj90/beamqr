@@ -8,16 +8,16 @@ import {
   utf8Encode,
 } from './codec.js';
 import {
-  createEnvelope,
-  type CreateEnvelopeOptions,
-  type TransferEnvelope,
-  unwrapEnvelope,
-  verifyEnvelope,
+  type BeamEnvelope,
+  createBeamEnvelope,
+  type CreateBeamEnvelopeOptions,
+  unwrapBeamEnvelope,
+  verifyBeamEnvelope,
 } from './envelope.js';
 
 export type CompressionMode = 'auto' | 'gzip' | 'none';
 
-export interface FountainEncodeOptions extends CreateEnvelopeOptions {
+export interface BeamEncodeOptions extends CreateBeamEnvelopeOptions {
   /** Bytes per source block (default: 600). */
   blockSize?: number;
   /** Redundancy multiplier for finite encoding (default: 1.5). */
@@ -26,14 +26,14 @@ export interface FountainEncodeOptions extends CreateEnvelopeOptions {
   compress?: CompressionMode;
 }
 
-export interface FountainFrame {
+export interface BeamFrame {
   index: number;
   seed: number;
   totalBlocks: number;
   frame: string;
 }
 
-export interface FountainProgress {
+export interface BeamProgress {
   receivedFrames: number;
   solvedBlocks: number;
   totalBlocks: number;
@@ -51,7 +51,7 @@ function prng(seed: number): () => number {
   };
 }
 
-export function pickIndices(total: number, seed: number): number[] {
+export function pickBeamIndices(total: number, seed: number): number[] {
   const rand = prng(seed);
   const r = rand();
   const degree =
@@ -85,7 +85,7 @@ function buildDropletFrame(
   blockSize: number,
   seed: number
 ): string {
-  const indices = pickIndices(total, seed);
+  const indices = pickBeamIndices(total, seed);
   const xorBuf = new Uint8Array(blockSize);
   for (const idx of indices) {
     const block = blocks[idx];
@@ -102,7 +102,7 @@ function* emitFromBytes(
   blockSize: number,
   redundancy: number,
   infinite: boolean
-): Generator<FountainFrame> {
+): Generator<BeamFrame> {
   if (blockSize <= 0) {
     throw new Error('blockSize must be a positive integer');
   }
@@ -126,11 +126,11 @@ function* emitFromBytes(
 /**
  * Synchronous LT fountain frame generator (uncompressed).
  */
-export function* generateFountainFrames(
+export function* generateBeamFrames(
   data: unknown,
-  options: FountainEncodeOptions & { infinite?: boolean } = {}
-): Generator<FountainFrame> {
-  const envelope = createEnvelope(data, { contentType: options.contentType });
+  options: BeamEncodeOptions & { infinite?: boolean } = {}
+): Generator<BeamFrame> {
+  const envelope = createBeamEnvelope(data, { contentType: options.contentType });
   const raw = utf8Encode(JSON.stringify(envelope));
   yield* emitFromBytes(
     raw,
@@ -143,11 +143,11 @@ export function* generateFountainFrames(
 /**
  * Async LT fountain frame generator with automatic gzip compression.
  */
-export async function* generateFountainFramesAsync(
+export async function* generateBeamFramesAsync(
   data: unknown,
-  options: FountainEncodeOptions & { infinite?: boolean } = {}
-): AsyncGenerator<FountainFrame> {
-  const envelope = createEnvelope(data, { contentType: options.contentType });
+  options: BeamEncodeOptions & { infinite?: boolean } = {}
+): AsyncGenerator<BeamFrame> {
+  const envelope = createBeamEnvelope(data, { contentType: options.contentType });
   const uncompressed = utf8Encode(JSON.stringify(envelope));
   const mode = options.compress ?? 'auto';
 
@@ -170,11 +170,11 @@ export async function* generateFountainFramesAsync(
 /**
  * Encode data into a finite array of Luby Transform (LT) fountain-coded frames.
  */
-export function encodeFountain(
+export function encodeBeamFountain(
   data: unknown,
-  options: FountainEncodeOptions = {}
+  options: BeamEncodeOptions = {}
 ): string[] {
-  return Array.from(generateFountainFrames(data, options), (f) => f.frame);
+  return Array.from(generateBeamFrames(data, options), (f) => f.frame);
 }
 
 interface Equation {
@@ -192,7 +192,7 @@ function xorInto(target: Uint8Array, source: Uint8Array): void {
  * Stateful LT fountain decoder using peeling propagation with a GF(2)
  * Gaussian elimination fallback when peeling stalls on degree >= 2 cycles.
  */
-export class FountainDecoder {
+export class BeamFountainDecoder {
   private totalBlocks = 0;
   private byteLength = 0;
   private receivedFrames = 0;
@@ -200,9 +200,9 @@ export class FountainDecoder {
   private readonly equations: Equation[] = [];
   private readonly solved = new Map<number, Uint8Array>();
   private rawAssembled: Uint8Array | null = null;
-  private envelope: TransferEnvelope | null = null;
+  private envelope: BeamEnvelope | null = null;
 
-  push(frame: string): FountainProgress {
+  push(frame: string): BeamProgress {
     if (this.rawAssembled) {
       return this.getProgress();
     }
@@ -244,7 +244,7 @@ export class FountainDecoder {
 
     const data = fromBase64Url(encoded);
     this.equations.push({
-      indices: new Set(pickIndices(total, seed)),
+      indices: new Set(pickBeamIndices(total, seed)),
       data,
     });
 
@@ -374,10 +374,10 @@ export class FountainDecoder {
     }
   }
 
-  private parseAndVerifyEnvelope(jsonBytes: Uint8Array): TransferEnvelope | null {
+  private parseAndVerifyEnvelope(jsonBytes: Uint8Array): BeamEnvelope | null {
     try {
-      const parsed = JSON.parse(utf8Decode(jsonBytes)) as TransferEnvelope;
-      if (verifyEnvelope(parsed)) {
+      const parsed = JSON.parse(utf8Decode(jsonBytes)) as BeamEnvelope;
+      if (verifyBeamEnvelope(parsed)) {
         this.envelope = parsed;
         return parsed;
       }
@@ -390,7 +390,7 @@ export class FountainDecoder {
   /**
    * Finalize decoding (decompressing gzip if needed) and verify the SHA-256 envelope.
    */
-  async finalize(): Promise<TransferEnvelope | null> {
+  async finalize(): Promise<BeamEnvelope | null> {
     if (this.envelope) return this.envelope;
     if (!this.rawAssembled) return null;
 
@@ -400,7 +400,7 @@ export class FountainDecoder {
     return this.parseAndVerifyEnvelope(bytes);
   }
 
-  getProgress(): FountainProgress {
+  getProgress(): BeamProgress {
     const complete =
       this.totalBlocks > 0 &&
       this.solved.size === this.totalBlocks &&
@@ -416,23 +416,23 @@ export class FountainDecoder {
     };
   }
 
-  getEnvelope(): TransferEnvelope | null {
+  getEnvelope(): BeamEnvelope | null {
     return this.envelope;
   }
 
   getData<T = unknown>(): T | null {
     if (!this.envelope) return null;
-    return unwrapEnvelope<T>(this.envelope);
+    return unwrapBeamEnvelope<T>(this.envelope);
   }
 }
 
 /**
- * Decode an iterable of uncompressed LT fountain-coded frames into a verified TransferEnvelope.
+ * Decode an iterable of uncompressed LT fountain-coded frames into a verified BeamEnvelope.
  */
-export function decodeFountain(
+export function decodeBeamFountain(
   frames: Iterable<string>
-): TransferEnvelope | null {
-  const decoder = new FountainDecoder();
+): BeamEnvelope | null {
+  const decoder = new BeamFountainDecoder();
   for (const frame of frames) {
     const status = decoder.push(frame);
     if (status.complete) {

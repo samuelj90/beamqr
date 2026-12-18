@@ -2,36 +2,36 @@ import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
-  createEnvelope,
-  decodeQrImage,
-  decodeQrStream,
-  FountainDecoder,
-  generateFountainFrames,
-  generateQrStream,
-  pickIndices,
-  unwrapEnvelope,
-  verifyEnvelope,
+  createBeamEnvelope,
+  decodeBeamQrImage,
+  decodeBeamQrStream,
+  BeamFountainDecoder,
+  generateBeamFrames,
+  beamQrStream,
+  pickBeamIndices,
+  unwrapBeamEnvelope,
+  verifyBeamEnvelope,
 } from '../src/index.js';
 
 describe('beamqr', () => {
   it('wraps, verifies, and unwraps JSON, string, and binary envelopes', () => {
-    const jsonEnv = createEnvelope({ hello: 'world', count: 42 });
-    expect(verifyEnvelope(jsonEnv)).toBe(true);
-    expect(unwrapEnvelope(jsonEnv)).toEqual({ hello: 'world', count: 42 });
+    const jsonEnv = createBeamEnvelope({ hello: 'world', count: 42 });
+    expect(verifyBeamEnvelope(jsonEnv)).toBe(true);
+    expect(unwrapBeamEnvelope(jsonEnv)).toEqual({ hello: 'world', count: 42 });
 
     const utf8Text = 'AED 1,250.00 — café & résumé 🚀';
-    const textEnv = createEnvelope(utf8Text);
+    const textEnv = createBeamEnvelope(utf8Text);
     const expectedSha = crypto
       .createHash('sha256')
       .update(utf8Text, 'utf8')
       .digest('hex');
     expect(textEnv.sha256).toBe(expectedSha);
-    expect(verifyEnvelope(textEnv)).toBe(true);
+    expect(verifyBeamEnvelope(textEnv)).toBe(true);
 
     const bytes = new Uint8Array([1, 2, 3, 254, 255]);
-    const binEnv = createEnvelope(bytes);
-    expect(verifyEnvelope(binEnv)).toBe(true);
-    expect(unwrapEnvelope<Uint8Array>(binEnv)).toEqual(bytes);
+    const binEnv = createBeamEnvelope(bytes);
+    expect(verifyBeamEnvelope(binEnv)).toBe(true);
+    expect(unwrapBeamEnvelope<Uint8Array>(binEnv)).toEqual(bytes);
   });
 
   it('compresses repetitive payloads with gzip to reduce QR frames', async () => {
@@ -44,10 +44,10 @@ describe('beamqr', () => {
       })),
     };
 
-    const uncompressedFirst = generateFountainFrames(repetitive, {
+    const uncompressedFirst = generateBeamFrames(repetitive, {
       blockSize: 300,
     }).next();
-    const compressedFirst = await generateQrStream(repetitive, {
+    const compressedFirst = await beamQrStream(repetitive, {
       format: 'svg',
       blockSize: 300,
       compress: 'gzip',
@@ -62,7 +62,7 @@ describe('beamqr', () => {
     }
 
     async function* compressedPngStream() {
-      for await (const frame of generateQrStream(repetitive, {
+      for await (const frame of beamQrStream(repetitive, {
         format: 'png',
         blockSize: 300,
         compress: 'gzip',
@@ -73,7 +73,7 @@ describe('beamqr', () => {
       }
     }
 
-    const result = await decodeQrStream<typeof repetitive>(
+    const result = await decodeBeamQrStream<typeof repetitive>(
       compressedPngStream()
     );
     expect(result.data).toEqual(repetitive);
@@ -84,18 +84,18 @@ describe('beamqr', () => {
     const degree2OrMoreFrames: string[] = [];
     let totalBlocks = 0;
 
-    for (const item of generateFountainFrames(payload, {
+    for (const item of generateBeamFrames(payload, {
       blockSize: 350,
       infinite: true,
     })) {
       totalBlocks = item.totalBlocks;
-      if (pickIndices(item.totalBlocks, item.seed).length >= 2) {
+      if (pickBeamIndices(item.totalBlocks, item.seed).length >= 2) {
         degree2OrMoreFrames.push(item.frame);
         if (degree2OrMoreFrames.length >= totalBlocks * 3 + 10) break;
       }
     }
 
-    const decoder = new FountainDecoder();
+    const decoder = new BeamFountainDecoder();
     for (const frame of degree2OrMoreFrames) {
       const progress = decoder.push(frame);
       if (progress.complete) break;
@@ -116,7 +116,7 @@ describe('beamqr', () => {
     };
 
     async function* imageStream() {
-      for await (const frame of generateQrStream(payload, {
+      for await (const frame of beamQrStream(payload, {
         format: 'png',
         blockSize: 350,
         infinite: true,
@@ -126,7 +126,7 @@ describe('beamqr', () => {
       }
     }
 
-    const result = await decodeQrStream<typeof payload>(imageStream());
+    const result = await decodeBeamQrStream<typeof payload>(imageStream());
     expect(result.data).toEqual(payload);
     expect(result.progress.complete).toBe(true);
     expect(result.progress.totalBlocks).toBeGreaterThanOrEqual(1);
@@ -140,7 +140,7 @@ describe('beamqr', () => {
 
     async function* lossyImageStream() {
       let i = 0;
-      for await (const frame of generateQrStream(binary, {
+      for await (const frame of beamQrStream(binary, {
         format: 'png',
         blockSize: 300,
         infinite: true,
@@ -152,20 +152,20 @@ describe('beamqr', () => {
       }
     }
 
-    const result = await decodeQrStream<Uint8Array>(lossyImageStream());
+    const result = await decodeBeamQrStream<Uint8Array>(lossyImageStream());
     expect(result.data).toEqual(binary);
   });
 
   it('supports svg and dataUrl QR stream formats', async () => {
     const framesSvg: string[] = [];
-    for await (const f of generateQrStream({ ok: true }, { format: 'svg' })) {
+    for await (const f of beamQrStream({ ok: true }, { format: 'svg' })) {
       framesSvg.push(f.image);
     }
     expect(framesSvg.length).toBeGreaterThan(0);
     expect(framesSvg[0]).toContain('<svg');
 
     const framesUrl: string[] = [];
-    for await (const f of generateQrStream({ ok: true }, { format: 'dataUrl' })) {
+    for await (const f of beamQrStream({ ok: true }, { format: 'dataUrl' })) {
       framesUrl.push(f.image);
     }
     expect(framesUrl[0]).toMatch(/^data:image\/png;base64,/);
@@ -173,7 +173,7 @@ describe('beamqr', () => {
 
   it('decodes a single PNG QR image and rejects incomplete streams', async () => {
     const payload = { message: 'a'.repeat(1200) };
-    const firstFrame = await generateQrStream(payload, {
+    const firstFrame = await beamQrStream(payload, {
       format: 'png',
       blockSize: 300,
       compress: 'none',
@@ -181,10 +181,10 @@ describe('beamqr', () => {
 
     expect(firstFrame.done).toBe(false);
     if (!firstFrame.done) {
-      const decoded = decodeQrImage(firstFrame.value.image);
+      const decoded = decodeBeamQrImage(firstFrame.value.image);
       expect(decoded).toBe(firstFrame.value.frame);
 
-      await expect(decodeQrStream([firstFrame.value.image])).rejects.toThrow(
+      await expect(decodeBeamQrStream([firstFrame.value.image])).rejects.toThrow(
         /QR stream ended before data could be reconstructed/
       );
     }

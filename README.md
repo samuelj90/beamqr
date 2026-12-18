@@ -17,7 +17,7 @@ pnpm add beamqr
 ### 1. Generate a QR Stream & Decode It
 
 ```ts
-import { generateQrStream, decodeQrStream } from 'beamqr';
+import { beamQrStream, decodeBeamQrStream } from 'beamqr';
 
 const payload = {
   batchId: 'vouchers-2026-12',
@@ -26,7 +26,7 @@ const payload = {
 
 // Stream PNG QR frames (can be infinite: true for continuous camera loops)
 async function* qrPngStream() {
-  for await (const qr of generateQrStream(payload, {
+  for await (const qr of beamQrStream(payload, {
     format: 'png',
     blockSize: 500,
     infinite: true,
@@ -37,7 +37,7 @@ async function* qrPngStream() {
 
 // Receiver reads the QR image stream, handles dropped/out-of-order frames,
 // and resolves as soon as the full payload is reconstructed & SHA-256 verified.
-const result = await decodeQrStream<typeof payload>(qrPngStream(), {
+const result = await decodeBeamQrStream<typeof payload>(qrPngStream(), {
   onProgress: (p) => console.log(`${p.solvedBlocks}/${p.totalBlocks} blocks`),
 });
 
@@ -47,9 +47,9 @@ console.log(result.data.batchId); // "vouchers-2026-12"
 ### 2. Stateful Frame-by-Frame Decoding (Camera / Canvas)
 
 ```ts
-import { QrStreamDecoder } from 'beamqr';
+import { BeamQrDecoder } from 'beamqr';
 
-const decoder = new QrStreamDecoder();
+const decoder = new BeamQrDecoder();
 
 // Pass raw RGBA ImageData from a <canvas> or PNG Uint8Array frames
 const step = decoder.pushImage({ data: rgbaClampedArray, width, height });
@@ -60,12 +60,12 @@ if (step.complete) {
 
 ## API
 
-- `generateQrStream(data, options?)` — Async generator yielding `{ index, seed, totalBlocks, frame, image }` (`png` | `svg` | `dataUrl`).
-- `decodeQrStream(imageStream, options?)` — Consumes an `AsyncIterable` or `Iterable` of PNG bytes / RGBA frames and returns `{ envelope, data, progress }`.
-- `decodeQrImage(input)` — Decodes a single PNG or RGBA image to its QR string payload.
-- `QrStreamDecoder` — Stateful decoder for frame-by-frame camera/UI loops.
-- `generateFountainFrames`, `encodeFountain`, `decodeFountain`, `FountainDecoder` — Raw `LT1:...` fountain-code primitives without QR rendering.
-- `createEnvelope`, `verifyEnvelope`, `unwrapEnvelope` — SHA-256 envelope helpers.
+- `beamQrStream(data, options?)` — Async generator yielding `{ index, seed, totalBlocks, frame, image }` (`png` | `svg` | `dataUrl`).
+- `decodeBeamQrStream(imageStream, options?)` — Consumes an `AsyncIterable` or `Iterable` of PNG bytes / RGBA frames and returns `{ envelope, data, progress }`.
+- `decodeBeamQrImage(input)` — Decodes a single PNG or RGBA image to its QR string payload.
+- `BeamQrDecoder` — Stateful decoder for frame-by-frame camera/UI loops.
+- `generateBeamFrames`, `encodeBeamFountain`, `decodeBeamFountain`, `BeamFountainDecoder` — Raw `LT1:...` fountain-code primitives without QR rendering.
+- `createBeamEnvelope`, `verifyBeamEnvelope`, `unwrapBeamEnvelope` — SHA-256 envelope helpers.
 
 ## License
 

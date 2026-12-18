@@ -1,6 +1,6 @@
 import { fromBase64Url, sha256Hex, toBase64Url } from './codec.js';
 
-export interface TransferEnvelope {
+export interface BeamEnvelope {
   version: 1;
   contentType: string;
   encoding: 'utf8' | 'base64url';
@@ -9,18 +9,18 @@ export interface TransferEnvelope {
   payload: string;
 }
 
-export interface CreateEnvelopeOptions {
+export interface CreateBeamEnvelopeOptions {
   contentType?: string;
 }
 
 /**
  * Wrap arbitrary string, binary (`Uint8Array`), or JSON-serializable data
- * into a SHA-256 integrity-verified v1 TransferEnvelope.
+ * into a SHA-256 integrity-verified v1 BeamEnvelope.
  */
-export function createEnvelope(
+export function createBeamEnvelope(
   data: unknown,
-  options: CreateEnvelopeOptions = {}
-): TransferEnvelope {
+  options: CreateBeamEnvelopeOptions = {}
+): BeamEnvelope {
   let payload: string;
   let encoding: 'utf8' | 'base64url';
   let contentType: string;
@@ -50,9 +50,9 @@ export function createEnvelope(
 }
 
 /**
- * Verify a TransferEnvelope's version and SHA-256 payload digest.
+ * Verify a BeamEnvelope's version and SHA-256 payload digest.
  */
-export function verifyEnvelope(envelope: TransferEnvelope): boolean {
+export function verifyBeamEnvelope(envelope: BeamEnvelope): boolean {
   if (
     !envelope ||
     envelope.version !== 1 ||
@@ -65,11 +65,11 @@ export function verifyEnvelope(envelope: TransferEnvelope): boolean {
 }
 
 /**
- * Extract the original typed data from a verified TransferEnvelope.
+ * Extract the original typed data from a verified BeamEnvelope.
  */
-export function unwrapEnvelope<T = unknown>(envelope: TransferEnvelope): T {
-  if (!verifyEnvelope(envelope)) {
-    throw new Error('Envelope integrity verification failed');
+export function unwrapBeamEnvelope<T = unknown>(envelope: BeamEnvelope): T {
+  if (!verifyBeamEnvelope(envelope)) {
+    throw new Error('BeamEnvelope integrity verification failed');
   }
   if (envelope.encoding === 'base64url') {
     return fromBase64Url(envelope.payload) as T;

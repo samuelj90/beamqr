@@ -6,17 +6,17 @@ const jsQR =
   (jsQRModule as unknown as { default?: typeof jsQRModule.default }).default ??
   (jsQRModule as unknown as typeof jsQRModule.default);
 
-import { type TransferEnvelope } from './envelope.js';
+import { type BeamEnvelope } from './envelope.js';
 import {
-  FountainDecoder,
-  type FountainEncodeOptions,
-  type FountainProgress,
-  generateFountainFramesAsync,
+  type BeamEncodeOptions,
+  BeamFountainDecoder,
+  type BeamProgress,
+  generateBeamFramesAsync,
 } from './fountain.js';
 
-export type QrOutputFormat = 'png' | 'svg' | 'dataUrl';
+export type BeamQrFormat = 'png' | 'svg' | 'dataUrl';
 
-export interface QrRenderOptions {
+export interface BeamQrRenderOptions {
   /** QR error correction level (default: 'M'). */
   errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H';
   /** Output image width in pixels (default: 400). */
@@ -25,36 +25,36 @@ export interface QrRenderOptions {
   margin?: number;
 }
 
-export interface QrStreamOptions<F extends QrOutputFormat = 'png'>
-  extends FountainEncodeOptions {
+export interface BeamQrOptions<F extends BeamQrFormat = 'png'>
+  extends BeamEncodeOptions {
   /** Output format for each QR frame (default: 'png'). */
   format?: F;
   /** Emit frames indefinitely until consumer breaks (default: false). */
   infinite?: boolean;
   /** QR rendering options. */
-  qr?: QrRenderOptions;
+  qr?: BeamQrRenderOptions;
 }
 
-export type QrImagePayload<F extends QrOutputFormat> = F extends 'png'
+export type BeamQrImagePayload<F extends BeamQrFormat> = F extends 'png'
   ? Uint8Array
   : string;
 
-export interface QrStreamFrame<F extends QrOutputFormat = 'png'> {
+export interface BeamQrFrame<F extends BeamQrFormat = 'png'> {
   index: number;
   seed: number;
   totalBlocks: number;
   frame: string;
-  image: QrImagePayload<F>;
+  image: BeamQrImagePayload<F>;
 }
 
 /**
  * Generate an async stream of QR code images encoding the input data
  * via rateless LT fountain codes (with automatic gzip compression).
  */
-export async function* generateQrStream<F extends QrOutputFormat = 'png'>(
+export async function* beamQrStream<F extends BeamQrFormat = 'png'>(
   data: unknown,
-  options: QrStreamOptions<F> = {}
-): AsyncGenerator<QrStreamFrame<F>> {
+  options: BeamQrOptions<F> = {}
+): AsyncGenerator<BeamQrFrame<F>> {
   const format = (options.format ?? 'png') as F;
   const qrOpts = {
     errorCorrectionLevel: options.qr?.errorCorrectionLevel ?? 'M',
@@ -62,7 +62,7 @@ export async function* generateQrStream<F extends QrOutputFormat = 'png'>(
     margin: options.qr?.margin ?? 2,
   };
 
-  for await (const item of generateFountainFramesAsync(data, {
+  for await (const item of generateBeamFramesAsync(data, {
     blockSize: options.blockSize,
     redundancy: options.redundancy,
     contentType: options.contentType,
@@ -93,7 +93,7 @@ export async function* generateQrStream<F extends QrOutputFormat = 'png'>(
       seed: item.seed,
       totalBlocks: item.totalBlocks,
       frame: item.frame,
-      image: image as QrImagePayload<F>,
+      image: image as BeamQrImagePayload<F>,
     };
   }
 }
@@ -104,12 +104,12 @@ export interface RawRgbaImage {
   height: number;
 }
 
-export type QrImageInput = Uint8Array | RawRgbaImage;
+export type BeamQrImageInput = Uint8Array | RawRgbaImage;
 
 /**
  * Decode a single QR image (PNG bytes or raw RGBA ImageData) into its string payload.
  */
-export function decodeQrImage(input: QrImageInput): string | null {
+export function decodeBeamQrImage(input: BeamQrImageInput): string | null {
   let rgba: Uint8ClampedArray;
   let width: number;
   let height: number;
@@ -131,9 +131,9 @@ export function decodeQrImage(input: QrImageInput): string | null {
   return result?.data ?? null;
 }
 
-export interface QrDecodeStepResult {
+export interface BeamQrStepResult {
   decodedFrame: string | null;
-  progress: FountainProgress;
+  progress: BeamProgress;
   complete: boolean;
 }
 
@@ -141,11 +141,11 @@ export interface QrDecodeStepResult {
  * Stateful QR image stream decoder. Feed PNG bytes or raw RGBA camera frames
  * until `complete` is true, then call `await finalize()` and read `getData()`.
  */
-export class QrStreamDecoder {
-  private readonly fountain = new FountainDecoder();
+export class BeamQrDecoder {
+  private readonly fountain = new BeamFountainDecoder();
 
-  pushImage(input: QrImageInput): QrDecodeStepResult {
-    const decodedFrame = decodeQrImage(input);
+  pushImage(input: BeamQrImageInput): BeamQrStepResult {
+    const decodedFrame = decodeBeamQrImage(input);
     const progress = decodedFrame
       ? this.fountain.push(decodedFrame)
       : this.fountain.getProgress();
@@ -157,19 +157,19 @@ export class QrStreamDecoder {
     };
   }
 
-  pushFrame(frame: string): FountainProgress {
+  pushFrame(frame: string): BeamProgress {
     return this.fountain.push(frame);
   }
 
-  async finalize(): Promise<TransferEnvelope | null> {
+  async finalize(): Promise<BeamEnvelope | null> {
     return this.fountain.finalize();
   }
 
-  getProgress(): FountainProgress {
+  getProgress(): BeamProgress {
     return this.fountain.getProgress();
   }
 
-  getEnvelope(): TransferEnvelope | null {
+  getEnvelope(): BeamEnvelope | null {
     return this.fountain.getEnvelope();
   }
 
@@ -178,14 +178,14 @@ export class QrStreamDecoder {
   }
 }
 
-export interface DecodeQrStreamOptions {
-  onProgress?: (progress: FountainProgress) => void;
+export interface BeamQrDecodeOptions {
+  onProgress?: (progress: BeamProgress) => void;
 }
 
-export interface DecodedTransferResult<T = unknown> {
-  envelope: TransferEnvelope;
+export interface BeamQrResult<T = unknown> {
+  envelope: BeamEnvelope;
   data: T;
-  progress: FountainProgress;
+  progress: BeamProgress;
 }
 
 /**
@@ -193,11 +193,11 @@ export interface DecodedTransferResult<T = unknown> {
  * stop as soon as all fountain blocks are solved, decompress & verify SHA-256,
  * and return the regenerated data.
  */
-export async function decodeQrStream<T = unknown>(
-  imageStream: AsyncIterable<QrImageInput> | Iterable<QrImageInput>,
-  options: DecodeQrStreamOptions = {}
-): Promise<DecodedTransferResult<T>> {
-  const decoder = new QrStreamDecoder();
+export async function decodeBeamQrStream<T = unknown>(
+  imageStream: AsyncIterable<BeamQrImageInput> | Iterable<BeamQrImageInput>,
+  options: BeamQrDecodeOptions = {}
+): Promise<BeamQrResult<T>> {
+  const decoder = new BeamQrDecoder();
 
   for await (const image of imageStream) {
     const step = decoder.pushImage(image);
